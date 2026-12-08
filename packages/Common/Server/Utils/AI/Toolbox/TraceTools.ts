@@ -4,6 +4,8 @@ import TelemetryReadScopeUtil, {
   TelemetryReadScope,
 } from "../../Telemetry/TelemetryReadScope";
 import SortOrder from "../../../../Types/BaseDatabase/SortOrder";
+import InBetween from "../../../../Types/BaseDatabase/InBetween";
+import OneUptimeDate from "../../../../Types/Date";
 import BadDataException from "../../../../Types/Exception/BadDataException";
 import { JSONObject } from "../../../../Types/JSON";
 import ObjectID from "../../../../Types/ObjectID";
@@ -79,6 +81,38 @@ const VALID_GROUP_BY: Array<string> = [
  * roots).
  */
 const MAX_TRACE_SPANS: number = 500;
+
+/*
+ * Lyskraft: a traceId lookup with no time bound reads the traceId bloom
+ * filter of every daily partition (15-30 s on a 150 GB span table). A
+ * bounded window answers in well under a second, so get_trace searches
+ * widening windows and stops at the first one that holds the trace.
+ */
+const TRACE_SEARCH_WINDOWS_HOURS: Array<number> = [1, 24, 24 * 7];
+
+function getTraceSearchWindows(
+  around: Date | undefined,
+): Array<{ startTime: Date; endTime: Date } | undefined> {
+  const now: Date = OneUptimeDate.getCurrentDate();
+  const windows: Array<{ startTime: Date; endTime: Date } | undefined> =
+    TRACE_SEARCH_WINDOWS_HOURS.map(
+      (hours: number): { startTime: Date; endTime: Date } => {
+        if (around) {
+          return {
+            startTime: OneUptimeDate.addRemoveHours(around, -1 * hours),
+            endTime: OneUptimeDate.addRemoveHours(around, hours),
+          };
+        }
+        return {
+          startTime: OneUptimeDate.addRemoveHours(now, -1 * hours),
+          endTime: now,
+        };
+      },
+    );
+  // Last resort: the whole retention, as before.
+  windows.push(undefined);
+  return windows;
+}
 
 export const QueryTracesTool: ObservabilityTool = {
   name: "query_traces",
@@ -348,6 +382,38 @@ export function renderSpanTree(spans: Array<Span>): Array<string> {
   return lines;
 }
 
+async function readTraceSpans(
+  traceId: string,
+  window: { startTime: Date; endTime: Date } | undefined,
+  isSystemRun: boolean,
+  ctx: ToolContext,
+): Promise<Array<Span>> {
+  return SpanService.findBy({
+    query: {
+      traceId: traceId,
+      ...(window
+        ? { startTime: new InBetween(window.startTime, window.endTime) }
+        : {}),
+    } as never,
+    select: {
+      spanId: true,
+      parentSpanId: true,
+      name: true,
+      startTimeUnixNano: true,
+      durationUnixNano: true,
+      statusCode: true,
+      kind: true,
+      ...(isSystemRun ? { primaryEntityId: true } : {}),
+    } as never,
+    sort: {
+      startTimeUnixNano: SortOrder.Ascending,
+    } as never,
+    limit: MAX_TRACE_SPANS,
+    skip: 0,
+    props: ctx.props,
+  });
+}
+
 export const GetTraceTool: ObservabilityTool = {
   name: "get_trace",
   description:
@@ -358,6 +424,11 @@ export const GetTraceTool: ObservabilityTool = {
       traceId: {
         type: "string",
         description: "The trace ID (required).",
+      },
+      around: {
+        type: "string",
+        description:
+          "ISO 8601 time the trace happened near (the timestamp of the log line or span that gave you the traceId). Makes the lookup fast; without it the search starts from now and widens.",
       },
     },
     required: ["traceId"],
@@ -381,27 +452,27 @@ export const GetTraceTool: ObservabilityTool = {
      */
     const isSystemRun: boolean = Boolean(ctx.props.isRoot);
 
-    const readSpans: Array<Span> = await SpanService.findBy({
-      query: {
-        traceId: traceId,
-      } as never,
-      select: {
-        spanId: true,
-        parentSpanId: true,
-        name: true,
-        startTimeUnixNano: true,
-        durationUnixNano: true,
-        statusCode: true,
-        kind: true,
-        ...(isSystemRun ? { primaryEntityId: true } : {}),
-      } as never,
-      sort: {
-        startTimeUnixNano: SortOrder.Ascending,
-      } as never,
-      limit: MAX_TRACE_SPANS,
-      skip: 0,
-      props: ctx.props,
-    });
+    const aroundString: string | undefined = ToolArgs.getString(
+      args,
+      "around",
+    );
+    let around: Date | undefined = undefined;
+    if (aroundString) {
+      around = new Date(aroundString);
+      if (isNaN(around.getTime())) {
+        throw new BadDataException(
+          `around "${aroundString}" is not a valid ISO 8601 timestamp (e.g. 2024-01-31T14:00:00Z).`,
+        );
+      }
+    }
+
+    let readSpans: Array<Span> = [];
+    for (const window of getTraceSearchWindows(around)) {
+      readSpans = await readTraceSpans(traceId, window, isSystemRun, ctx);
+      if (readSpans.length > 0) {
+        break;
+      }
+    }
 
     const isSpanLimitHit: boolean = readSpans.length >= MAX_TRACE_SPANS;
 
