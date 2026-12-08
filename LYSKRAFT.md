@@ -36,3 +36,7 @@ Rolling back is pointing `compose.yaml` back at `oneuptime/app:<upstream version
 | Commit subject | Files | Why |
 |---|---|---|
 | ci: build the app image for Lyskraft | `.github/workflows/` | Our own image build; upstream's release workflows removed on this branch. |
+| fix(ai): investigations prove the root cause instead of guessing one | `AIInvestigationEngine.ts`, `InvestigationReportLanguages.ts`, `AIRootCauseFeedItem.ts`, `RecentChangesContext.ts` | The built-in prompt asked for a "Most likely root cause — your hypothesis", so reports hedged and stopped early. Now it asks for a proven root cause and one "Not established" line. |
+| fix(traces): group by top-level columns without shadowing them | `TraceAggregationService.ts` | `query_traces` grouped by `statusCode` failed ("no supertype for String, UInt8"). |
+| fix(ai): get_trace searches a time window first | `Toolbox/TraceTools.ts` | An unbounded traceId lookup read every partition: 3–20 s per call. Windows of 1 h, 24 h, 7 d, then all; optional `around` argument. 0.15 s for a recent trace. |
+| feat(ai): code tools take a repository name | `Toolbox/CodeTools.ts` | `search_code` / `read_code_file` needed the UUID from `list_code_repositories`; `repositoryId` now also takes `gateway` or `lyskraft/gateway`. |
