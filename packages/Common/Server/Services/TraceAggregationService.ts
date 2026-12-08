@@ -2641,10 +2641,17 @@ export class TraceAggregationService {
   }
 
   private static groupByAlias(key: string, index: number): string {
-    if (
-      TraceAggregationService.isTopLevelColumn(key) ||
-      TraceAggregationService.RESOURCE_FACET_KEYS.has(key)
-    ) {
+    /*
+     * A top-level column gets its own alias: "toString(statusCode) AS
+     * statusCode" shadowed the column, so ClickHouse read statusCode in
+     * countIf(statusCode = 2) (and in WHERE statusCode IN (...)) as the
+     * String alias and failed with "no supertype for types String, UInt8".
+     */
+    if (TraceAggregationService.isTopLevelColumn(key)) {
+      return `grp_${key}`;
+    }
+
+    if (TraceAggregationService.RESOURCE_FACET_KEYS.has(key)) {
       return key;
     }
 
@@ -2672,7 +2679,9 @@ export class TraceAggregationService {
       if (TraceAggregationService.RESOURCE_FACET_KEYS.has(key)) {
         statement.append(`, toString(primaryEntityId) AS ${key}`);
       } else if (TraceAggregationService.isTopLevelColumn(key)) {
-        statement.append(`, toString(${key}) AS ${key}`);
+        statement.append(
+          `, toString(${key}) AS ${TraceAggregationService.groupByAlias(key, index)}`,
+        );
       } else {
         const alias: string = TraceAggregationService.groupByAlias(key, index);
         statement.append(
