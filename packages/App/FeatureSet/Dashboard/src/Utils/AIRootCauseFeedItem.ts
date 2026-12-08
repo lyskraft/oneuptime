@@ -34,7 +34,7 @@ export const AI_ROOT_CAUSE_FEED_LEAD: string =
  */
 export const AI_FOLLOW_UP_FEED_LEAD: string = "OneUptime AI checked again";
 
-export const DEFAULT_AI_ROOT_CAUSE_LABEL: string = "Most likely root cause";
+export const DEFAULT_AI_ROOT_CAUSE_LABEL: string = "Root cause";
 
 // The words of the toggle that unfolds the whole report under the entry.
 export const AI_REPORT_DETAILS_LABEL: string = translationKey(

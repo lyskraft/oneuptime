@@ -81,7 +81,7 @@ export const INVESTIGATION_REPORT_LANGUAGES: ReadonlyArray<InvestigationReportLa
       words: {
         Summary: "Summary",
         Impact: "Impact",
-        RootCause: "Most likely root cause",
+        RootCause: "Root cause",
         Evidence: "Evidence",
         RuledOut: "Ruled out",
         NextSteps: "Suggested next steps",

@@ -204,7 +204,7 @@ describe("buildAIRootCauseFeedContent", () => {
   );
 
   test("the default root cause label is the one the investigation prompt asks for", () => {
-    expect(DEFAULT_AI_ROOT_CAUSE_LABEL).toBe("Most likely root cause");
+    expect(DEFAULT_AI_ROOT_CAUSE_LABEL).toBe("Root cause");
   });
 
   test("a report without a summary shows the lead and the root cause", () => {
