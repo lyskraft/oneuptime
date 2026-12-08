@@ -517,6 +517,28 @@ async function getRepositoryReader(
   return reader;
 }
 
+function repositoryMatchesName(
+  repository: CodeRepository,
+  requestedName: string,
+): boolean {
+  const wanted: string = requestedName.toLowerCase();
+  const candidates: Array<string> = [
+    repository.name,
+    repository.repositoryName,
+    repository.organizationName && repository.repositoryName
+      ? `${repository.organizationName}/${repository.repositoryName}`
+      : undefined,
+  ]
+    .filter((value: string | undefined): value is string => {
+      return Boolean(value);
+    })
+    .map((value: string): string => {
+      return value.toLowerCase();
+    });
+
+  return candidates.includes(wanted);
+}
+
 /*
  * Resolve the one repository a tool call should act on. Ambiguity is an error
  * the model can fix (by naming a repositoryId) rather than something to guess
@@ -526,16 +548,46 @@ export async function resolveTargetRepository(
   ctx: ToolContext,
   args: JSONObject,
 ): Promise<CodeRepository> {
-  const requestedId: ObjectID | undefined = ToolArgs.getObjectID(
-    args,
-    "repositoryId",
-  );
+  /*
+   * Lyskraft: repositoryId also takes the repository's name ("gateway",
+   * "lyskraft/gateway"), so an investigation that knows which service failed
+   * can open its code without a list_code_repositories round-trip first.
+   */
+  const requested: string | undefined =
+    ToolArgs.getString(args, "repositoryId")?.trim() ||
+    ToolArgs.getString(args, "repository")?.trim() ||
+    undefined;
+  const requestedName: string | undefined =
+    requested && !ObjectID.isValidUUID(requested) ? requested : undefined;
+  const requestedId: ObjectID | undefined =
+    requested && !requestedName ? new ObjectID(requested) : undefined;
 
   const found: CodeToolRepositories = await findCodeToolRepositories(
     ctx,
     requestedId,
   );
-  const repositories: Array<CodeRepository> = found.readable;
+  let repositories: Array<CodeRepository> = found.readable;
+
+  if (requestedName) {
+    const matching: Array<CodeRepository> = repositories.filter(
+      (repository: CodeRepository): boolean => {
+        return repositoryMatchesName(repository, requestedName);
+      },
+    );
+
+    if (matching.length === 0) {
+      const names: string = repositories
+        .map((repository: CodeRepository) => {
+          return `${repository.name} (repositoryId=${repository.id?.toString()})`;
+        })
+        .join(", ");
+      throw new BadDataException(
+        `No readable repository named "${requestedName}" in this project. Choose one of: ${names || "none connected"}.`,
+      );
+    }
+
+    repositories = matching;
+  }
 
   if (repositories.length === 0) {
     if (requestedId) {
@@ -1021,7 +1073,7 @@ export const SearchCodeTool: ObservabilityTool = {
       repositoryId: {
         type: "string",
         description:
-          "Which repository to search, from list_code_repositories. Optional when the project has exactly one connected repository.",
+          "Which repository to search: its repositoryId from list_code_repositories, or its name (e.g. 'gateway'). Optional when the project has exactly one connected repository.",
       },
       limit: {
         type: "number",
@@ -1115,7 +1167,7 @@ export const ReadCodeFileTool: ObservabilityTool = {
       repositoryId: {
         type: "string",
         description:
-          "Which repository to read from, from list_code_repositories or find_code_for_exception. Optional when the project has exactly one connected repository.",
+          "Which repository to read from: its repositoryId from list_code_repositories or find_code_for_exception, or its name (e.g. 'gateway'). Optional when the project has exactly one connected repository.",
       },
       startLine: {
         type: "number",
